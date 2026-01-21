@@ -15,6 +15,7 @@ import SimpleITK as sitk
 import random
 import numpy as np
 from PIL import Image
+import os
 
 
 def line_best_fit(X, Y):
@@ -445,6 +446,96 @@ def init_synth_dataloader_crossval(opt, anomaly, mode='train', batch_size=2):
 
     elif mode == 'train':
         return dataset
+
+#_____________________________________________BRAIN TUMOR PART____________________________________________________________________
+class BrainTumorDataset2D(Dataset):
+    def __init__(self, image_path, transform=None):
+        self.samples = []
+        self.transform = transform
+
+        self.class_map = {
+            "No_Tumor": 0,
+            "Glioma": 1,
+            "Meningioma": 2,
+            "Pituitary": 3
+        }
+
+        for class_name, label in self.class_map.items():
+            class_dir = os.path.join(image_path, class_name)
+
+            for img in os.listdir(class_dir):
+                if img.lower().endswith((".png", ".jpg", ".jpeg")):
+                    self.samples.append(
+                        (os.path.join(class_dir, img), label)
+                    )
+
+    def __len__(self):
+        return len(self.samples)
+
+    def __getitem__(self, idx):
+        img_path, label = self.samples[idx]
+    
+        image = Image.open(img_path).convert("L")
+        image = np.array(image, dtype=np.float32)
+        image = normalise_zero_one(image)
+    
+        if self.transform:
+            image = self.transform(image)   # ← numpy here
+    
+        image = torch.from_numpy(image).unsqueeze(0)
+        label = torch.tensor(label).long()
+    
+        return image, label
+
+
+def init_brain_tumor_dataloader(opt, shuffle_test=False):
+    """
+    Initialize Brain Tumor dataset and dataloaders
+    """
+
+    transforms_list = []
+
+    if opt.resize_image:
+        transforms_list.append(ResizeImage(image_size=opt.resize_size))
+
+    if opt.aug_rician_noise:
+        transforms_list.append(RicianNoise(noise_level=opt.aug_rician_noise))
+
+    if opt.aug_bspline_deformation:
+        transforms_list.append(
+            ElasticDeformationsBspline(
+                num_controlpoints=opt.aug_bspline_deformation[0],
+                sigma=opt.aug_bspline_deformation[1]
+            )
+        )
+
+    transform = torchvision.transforms.Compose(transforms_list) if transforms_list else None
+
+    dataset = BrainTumorDataset2D(
+        image_path=opt.dataroot,
+        transform=transform
+    )
+
+    train_ds, val_ds, test_ds = train_val_test_split(
+        dataset,
+        val_split=0.1,
+        test_split=0.1,
+        random_seed=opt.random_seed
+    )
+
+    train_loader = torch.utils.data.DataLoader(
+        train_ds, batch_size=opt.batch_size, shuffle=True
+    )
+
+    val_loader = torch.utils.data.DataLoader(
+        val_ds, batch_size=opt.batch_size, shuffle=True
+    )
+
+    test_loader = torch.utils.data.DataLoader(
+        test_ds, batch_size=opt.batch_size, shuffle=shuffle_test
+    )
+
+    return train_loader, val_loader, test_loader
 
 def init_lung_tb_dataloader(opt, shuffle_test=False):
     """
